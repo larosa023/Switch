@@ -343,7 +343,7 @@ pub fn window_icon(w: &WinInfo) -> Option<(HICON, bool)> {
                 WPARAM(kind as usize),
                 LPARAM(0),
                 SMTO_ABORTIFHUNG | SMTO_BLOCK,
-                40,
+                25,
                 Some(&mut res),
             );
             if ok.0 != 0 && res != 0 {

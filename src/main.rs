@@ -31,6 +31,7 @@ const WM_OPEN_SWITCHER: u32 = WM_APP + 3;
 const WM_QUIT_APP: u32 = WM_APP + 4;
 const TIMER_UPDATE: usize = 10;
 const TIMER_APPS: usize = 11;
+const TIMER_WARM: usize = 12;
 
 const ID_OPEN: usize = 100;
 const ID_SETTINGS: usize = 101;
@@ -68,7 +69,9 @@ fn main() {
         let mut mutex = None;
         for _ in 0..if restarted { 50 } else { 1 } {
             let m = CreateMutexW(None, true, PCWSTR(name.as_ptr()));
-            if GetLastError() == ERROR_ALREADY_EXISTS {
+            // ACCESS_DENIED: an elevated instance owns the mutex; it's still "already running".
+            let err = GetLastError();
+            if err == ERROR_ALREADY_EXISTS || err == ERROR_ACCESS_DENIED {
                 if let Ok(h) = m {
                     let _ = CloseHandle(h);
                 }
@@ -136,13 +139,15 @@ fn main() {
         updater::init(main);
 
         let inst = GetModuleHandleW(None).unwrap_or_default();
-        let icon = LoadImageW(inst, PCWSTR(1 as *const u16), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED)
-            .map(|h| HICON(h.0))
+        // The tray wants the small-icon size for the current DPI; asking for it
+        // directly keeps the icon crisp instead of a scaled-down 32 px image.
+        let icon = windows::Win32::UI::Controls::LoadIconMetric(inst, PCWSTR(1 as *const u16), windows::Win32::UI::Controls::LIM_SMALL)
+            .or_else(|_| LoadImageW(inst, PCWSTR(1 as *const u16), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED).map(|h| HICON(h.0)))
             .unwrap_or_default();
         APP.set(App {
             main,
             icon,
-            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            taskbar_created: allow_messages(main),
             notified_version: None,
             first_check_done: false,
         });
@@ -167,6 +172,7 @@ fn main() {
             apps::refresh_async();
         }
         SetTimer(main, TIMER_APPS, 60 * 60 * 1000, None);
+        SetTimer(main, TIMER_WARM, 3000, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
@@ -404,6 +410,11 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             on_update_state(l.0);
             LRESULT(0)
         }
+        WM_TIMER if w.0 == TIMER_WARM => {
+            let _ = KillTimer(h, TIMER_WARM);
+            switcher::warm_up();
+            LRESULT(0)
+        }
         WM_TIMER if w.0 == TIMER_APPS => {
             if config::cfg().launcher {
                 apps::refresh_async();
@@ -469,4 +480,16 @@ pub fn restart_as_admin() {
             PostQuitMessage(0);
         }
     }
+}
+
+/// When Switch runs elevated, Windows blocks messages from normal-integrity
+/// processes. Let through the ones we rely on: Explorer's TaskbarCreated
+/// (re-adds the tray icon after Explorer restarts) and our own
+/// `Switch.exe --open/--settings/--quit` requests. Returns TaskbarCreated's id.
+unsafe fn allow_messages(main: HWND) -> u32 {
+    let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
+    for m in [taskbar, WM_SHOW_SETTINGS, WM_OPEN_SWITCHER, WM_QUIT_APP] {
+        let _ = ChangeWindowMessageFilterEx(main, m, MSGFLT_ALLOW, None);
+    }
+    taskbar
 }

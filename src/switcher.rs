@@ -144,6 +144,8 @@ pub struct Switcher {
     fg_hwnd: isize,
     app_icons: HashMap<String, Option<ID2D1Bitmap>>,
     open_cost: std::time::Duration,
+    /// Window-destroyed / title-changed hooks, installed only while open.
+    live_hooks: Vec<HWINEVENTHOOK>,
 }
 
 /// How long the last open took (enumerate + layout + first frame), in microseconds.
@@ -258,6 +260,7 @@ pub fn create() -> Result<HWND> {
             fg_hwnd: 0,
             app_icons: HashMap::new(),
             open_cost: std::time::Duration::ZERO,
+            live_hooks: Vec::new(),
         });
         // Warm up Direct2D so the first Alt+Tab is instant.
         sw().ensure_target();
@@ -283,8 +286,59 @@ pub fn open_sticky() {
     sw().open(OPEN_STICKY);
 }
 
+/// Pre-load window icons (and the window list caches) shortly after startup,
+/// so even the very first Alt+Tab draws without waiting on any app.
+pub fn warm_up() {
+    let Some(s) = SW.try_get() else { return };
+    if s.session {
+        return;
+    }
+    s.ensure_target();
+    s.all = winlist::enumerate(false);
+    for i in 0..s.all.len() {
+        let _ = s.icon_for(i);
+    }
+    s.all.clear();
+}
+
 pub fn is_active() -> bool {
     SW.try_get().map(|s| s.session).unwrap_or(false)
+}
+
+/// Keeps an open switcher in sync with the desktop: windows that close
+/// disappear, and title changes show up, while you're looking at it.
+unsafe extern "system" fn on_live_event(_: HWINEVENTHOOK, event: u32, h: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    // Only top-level window objects, and never while a context menu is up.
+    if id_object != OBJID_WINDOW.0 || id_child != 0 || hook::PASSTHRU.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(s) = SW.try_get() else { return };
+    if !s.session {
+        return;
+    }
+    let key = h.0 as isize;
+    let Some(pos) = s.all[..s.n_real].iter().position(|w| w.hwnd == key) else { return };
+    if event == EVENT_OBJECT_DESTROY {
+        s.drop_window(key);
+        if s.visible {
+            s.relayout_full();
+        } else {
+            s.rebuild();
+            s.place_items();
+            s.sel = s.sel.min(s.items.len().saturating_sub(1));
+        }
+    } else if event == EVENT_OBJECT_NAMECHANGE {
+        let len = GetWindowTextLengthW(h);
+        let mut buf = vec![0u16; len.max(0) as usize + 1];
+        GetWindowTextW(h, &mut buf);
+        let title = util::from_wide(&buf);
+        if !title.is_empty() && title != s.all[pos].title {
+            s.all[pos].title = title;
+            if s.visible {
+                s.render();
+            }
+        }
+    }
 }
 
 unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
@@ -316,6 +370,14 @@ impl Switcher {
         let c = cfg();
         self.session = true;
         self.t_session = Instant::now();
+        unsafe {
+            for ev in [EVENT_OBJECT_DESTROY, EVENT_OBJECT_NAMECHANGE] {
+                let hk = SetWinEventHook(ev, ev, HMODULE::default(), Some(on_live_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                if !hk.is_invalid() {
+                    self.live_hooks.push(hk);
+                }
+            }
+        }
         hook::UI_ACK.store(true, std::sync::atomic::Ordering::Relaxed);
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_TRIM);
@@ -492,6 +554,11 @@ impl Switcher {
         }
         self.session = false;
         hook::end_session();
+        for hk in self.live_hooks.drain(..) {
+            unsafe {
+                let _ = UnhookWinEvent(hk);
+            }
+        }
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_SHOW);
             self.animating = false;
@@ -518,7 +585,7 @@ impl Switcher {
                 }
             }
             if cfg().trim_memory {
-                SetTimer(self.hwnd, TIMER_TRIM, 10_000, None);
+                SetTimer(self.hwnd, TIMER_TRIM, 60_000, None);
             }
         }
     }
@@ -1441,6 +1508,10 @@ impl Switcher {
                 let mut state = [0u8; 256];
                 if shift {
                     state[VK_SHIFT.0 as usize] = 0x80;
+                }
+                if flags & KEY_ALTGR != 0 {
+                    state[VK_CONTROL.0 as usize] = 0x80;
+                    state[VK_MENU.0 as usize] = 0x80;
                 }
                 let mut buf = [0u16; 8];
                 let scan = (flags & 0xFFFF) as u32;

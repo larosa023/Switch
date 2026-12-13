@@ -30,6 +30,9 @@ const SC_BACKTICK: u32 = 0x29;
 
 pub const KEY_SHIFT: isize = 1 << 16;
 pub const KEY_CTRL: isize = 1 << 17;
+/// AltGr (right Alt, which Windows reports as Ctrl+Alt): types characters
+/// like @ or € on many keyboard layouts, so it must not count as Ctrl.
+pub const KEY_ALTGR: isize = 1 << 18;
 
 /// Marks input we inject so the hook ignores it.
 pub const MAGIC: usize = 0x5357_4954;
@@ -234,7 +237,10 @@ unsafe extern "system" fn kb_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if shift {
                 flags |= KEY_SHIFT;
             }
-            if ctrl {
+            let altgr = down(VK_RMENU) && down(VK_LCONTROL);
+            if altgr {
+                flags |= KEY_ALTGR;
+            } else if ctrl {
                 flags |= KEY_CTRL;
             }
             post(WM_SW_KEY, vk as usize, flags);

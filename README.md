@@ -79,7 +79,7 @@ cargo build --release            # -> target\release\Switch.exe
 | Alt+Tab capture | `WH_KEYBOARD_LL` hook on its own high-priority thread, so a busy UI can never delay your typing. It swallows Tab while Alt is held, and a dummy keystroke stops the focused app's menu bar from activating when Alt is released |
 | Previews | `DwmRegisterThumbnail`: live, GPU-composited, and no capture or copying |
 | Drawing | Direct2D and DirectWrite on a pre-created hidden window, so the first open is instant |
-| Idle cost | Nothing runs while hidden apart from the 6-hour update check. Animation frames are paced by `DwmFlush` (vsync) and stop once motion settles. Ten seconds after the switcher closes, its working set is handed back to Windows |
+| Idle cost | Nothing runs while hidden apart from the 6-hour update check. Animation frames are paced by `DwmFlush` (vsync) and stop once motion settles. A minute after the switcher closes, its working set is handed back to Windows. Icons are preloaded at startup, and while the switcher is open it tracks windows closing and titles changing live |
 | Updater | WinHTTP (honours the system proxy, adds no TLS library), SHA-256 verified, atomic rename swap |
 
 ```

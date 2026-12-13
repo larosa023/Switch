@@ -193,6 +193,16 @@ const W: f32 = 900.0;
 const H: f32 = 660.0;
 const SIDEBAR: f32 = 212.0;
 const TIMER_REFRESH: usize = 1;
+const WM_AUTOSTART: u32 = WM_APP + 60;
+/// Autostart mode while it's being read or changed (nothing is highlighted).
+const AUTOSTART_BUSY: usize = 99;
+
+fn post_autostart(hwnd: isize) {
+    let mode = autostart_mode();
+    unsafe {
+        let _ = PostMessageW(HWND(hwnd as *mut _), WM_AUTOSTART, WPARAM(mode), LPARAM(0));
+    }
+}
 
 pub fn show() {
     unsafe {
@@ -273,7 +283,7 @@ unsafe fn create() -> windows::core::Result<()> {
         field: None,
         confirm_reset: false,
         running: Vec::new(),
-        autostart: autostart_mode(),
+        autostart: AUTOSTART_BUSY,
     });
     let hwnd = CreateWindowExW(
         WINDOW_EX_STYLE(0),
@@ -290,6 +300,9 @@ unsafe fn create() -> windows::core::Result<()> {
         None,
     )?;
     ST.get().hwnd = hwnd;
+    // Checking for the scheduled task runs schtasks.exe; don't wait on it.
+    let h = hwnd.0 as isize;
+    std::thread::spawn(move || post_autostart(h));
     apply_titlebar(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOW);
     let _ = SetForegroundWindow(hwnd);
@@ -418,7 +431,7 @@ fn page_blocks(page: usize, confirm_reset: bool, autostart: usize) -> Vec<Block>
             Block::Section("Performance"),
             Block::Card(vec![row(
                 "Release memory when idle",
-                "Hands unused memory back to Windows 10 seconds after the switcher closes",
+                "Hands unused memory back to Windows a minute after the switcher closes",
                 Ctl::Toggle(K::TrimMemory, c.trim_memory),
             )]),
             Block::Section("Administrator windows"),
@@ -1448,25 +1461,31 @@ impl Settings {
                 K::TrayClick => c.tray_click = TrayClick::from_index(i),
                 K::HotCorner => c.hot_corner = Corner::from_index(i),
                 K::MouseBtn => c.mouse_button = MouseButton::from_index(i),
-                K::Autostart if i != self.autostart => {
+                K::Autostart if i != self.autostart && self.autostart != AUTOSTART_BUSY => {
+                    // Task Scheduler changes involve a UAC prompt and a child
+                    // process; do them off the UI thread so nothing freezes.
                     let had_task = self.autostart == 2;
-                    match i {
-                        0 => {
-                            set_autostart(false);
-                            if had_task {
-                                set_admin_task(false);
+                    self.autostart = AUTOSTART_BUSY;
+                    let hwnd = self.hwnd.0 as isize;
+                    std::thread::spawn(move || {
+                        match i {
+                            0 => {
+                                set_autostart(false);
+                                if had_task {
+                                    set_admin_task(false);
+                                }
+                            }
+                            1 => {
+                                if !had_task || set_admin_task(false) {
+                                    set_autostart(true);
+                                }
+                            }
+                            _ => {
+                                set_admin_task(true);
                             }
                         }
-                        1 => {
-                            if !had_task || set_admin_task(false) {
-                                set_autostart(true);
-                            }
-                        }
-                        _ => {
-                            set_admin_task(true);
-                        }
-                    }
-                    self.autostart = autostart_mode();
+                        post_autostart(hwnd);
+                    });
                 }
                 K::Theme => {
                     c.theme = Theme::from_index(i);
@@ -1542,7 +1561,6 @@ impl Settings {
                 K::Import => {
                     if import_settings(self.hwnd) {
                         unsafe { apply_titlebar(self.hwnd) };
-                        self.autostart = autostart_mode();
                     }
                 }
                 K::OpenRepo => util::shell_open(&format!("https://github.com/{}", updater::REPO)),
@@ -1692,6 +1710,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_AUTOSTART => {
+            s.autostart = w.0;
+            s.render();
+            return LRESULT(0);
+        }
         WM_SIZE => {
             if let Some(rt) = &s.rt {
                 let (cw, ch) = ((l.0 & 0xFFFF) as u32, ((l.0 >> 16) & 0xFFFF) as u32);
@@ -1854,9 +1877,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 }
 
 fn export_settings() {
-    let docs = std::env::var_os("USERPROFILE")
-        .map(|p| std::path::PathBuf::from(p).join("Documents"))
-        .unwrap_or_else(util::data_dir);
+    // The real Documents folder (it may be redirected, e.g. to OneDrive).
+    let docs = unsafe {
+        use windows::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+        SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, HANDLE::default())
+            .ok()
+            .map(|p| {
+                let s = p.to_string().unwrap_or_default();
+                windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+                std::path::PathBuf::from(s)
+            })
+            .filter(|p| !p.as_os_str().is_empty())
+    }
+    .or_else(|| std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Documents")))
+    .unwrap_or_else(util::data_dir);
     let _ = std::fs::create_dir_all(&docs);
     let path = docs.join("Switch-settings.json");
     if let Ok(json) = serde_json::to_string_pretty(cfg()) {

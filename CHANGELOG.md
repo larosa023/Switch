@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+A polish release: smoother, faster and more reliable everywhere.
+
+**Faster**
+- Window icons are preloaded a few seconds after startup, so even the first Alt+Tab draws instantly
+- Icon requests to busy apps time out sooner, so a slow app can't hold up the switcher
+- Memory is handed back to Windows after a minute idle instead of 10 seconds, so quick back-to-back Alt+Tabs stay instant
+- Settings opens instantly: checking and changing "Start with Windows" now happens in the background (it used to freeze the window during the admin prompt)
+
+**Smoother**
+- The switcher stays live while it's open: windows that close disappear, and title changes (a browser tab switching, a file saving) update in place
+- The tray icon is drawn at the right size for your display scaling, so it's crisp instead of a scaled-down large icon
+
+**Fixes**
+- Typing characters that need AltGr (like @, € or { on many non-US keyboards) now works in search instead of being treated as Ctrl shortcuts
+- When Switch runs as administrator, running `Switch.exe` again (or `--open`, `--settings`, `--quit`) reaches the running copy instead of silently doing nothing
+- When Switch runs as administrator, the tray icon comes back after Explorer restarts
+- Export settings saves to your real Documents folder, including when it's redirected to OneDrive
+
 ## 0.3.0
 
 **New**
