@@ -89,6 +89,8 @@ enum K {
     OpenLog,
     Reset,
     NumberKeys,
+    Glass,
+    GlassTint,
     HotCorner,
     MouseBtn,
     Launcher,
@@ -491,6 +493,16 @@ fn page_blocks(page: usize, confirm_reset: bool, autostart: usize) -> Vec<Block>
             ]),
             Block::Section("Motion and backdrop"),
             Block::Card(vec![
+                row(
+                    "Frosted glass",
+                    if util::glass_supported() {
+                        "Blur what's behind the switcher, like Windows 11 menus"
+                    } else {
+                        "Needs Windows 11 version 22H2 or newer"
+                    },
+                    Ctl::Toggle(K::Glass, c.glass),
+                ),
+                row("Glass tint", "How much theme color covers the blur", Ctl::Slider(K::GlassTint, 20, 95, c.glass_tint, "%")),
                 row("Animations", "Fade-in, zoom and the gliding selection", Ctl::Seg(K::Anim, &["Off", "Fast", "Normal", "Relaxed"], c.anim_speed.index())),
                 row("Dim the desktop", "Darken the screen behind the switcher", Ctl::Toggle(K::Dim, c.dim_background)),
                 row("Dim strength", "", Ctl::Slider(K::DimAmount, 10, 80, c.dim_amount, "%")),
@@ -1057,6 +1069,7 @@ impl Settings {
             ("Ctrl+Shift+Left / Right", "Snap the window to the left / right half"),
             ("Ctrl+S", "Put it side by side with the window you came from"),
             ("Ctrl+F", "Make the app a favorite"),
+            ("Ctrl+Space, Ctrl+click", "Mark up to 4 windows, then Enter tiles them side by side"),
             ("Ctrl+N / Ctrl+O", "New window of the app / open its file location"),
             ("Ctrl+H", "Hide the app from Switch"),
             ("Ctrl+G / Ctrl+L", "Cycle grouping / layout"),
@@ -1247,7 +1260,13 @@ impl Settings {
         };
         let panel = R::new(x + (w - pw) / 2.0, py, pw, ph);
         p.fill(R::new(panel.x + 2.0 * s, panel.y + 4.0 * s, panel.w, panel.h), (rad + 2.0 * s).max(2.0), C::hex(0).a(0.18));
-        p.fill(panel, rad.max(1.0), pal.bg);
+        if c.glass {
+            // Glass: the desktop shows through, softened and tinted.
+            p.fill(panel, rad.max(1.0), C::hex(0xFFFFFF).a(if pal.dark { 0.06 } else { 0.25 }));
+            p.fill(panel, rad.max(1.0), pal.bg.a(c.glass_tint as f32 / 100.0));
+        } else {
+            p.fill(panel, rad.max(1.0), pal.bg);
+        }
         p.stroke(panel, rad.max(1.0), pal.border, 1.0);
         let mut cy = panel.y + pad;
         if search_h > 0.0 {
@@ -1334,6 +1353,7 @@ impl Settings {
             K::Delay => c.show_delay_ms = v,
             K::Radius => c.corner_radius = v,
             K::DimAmount => c.dim_amount = v,
+            K::GlassTint => c.glass_tint = v,
             K::PreviewPx => c.preview_px = v,
             _ => {}
         }
@@ -1352,6 +1372,7 @@ impl Settings {
             K::Delay => (0, 250),
             K::Radius => (0, 24),
             K::DimAmount => (10, 80),
+            K::GlassTint => (20, 95),
             K::PreviewPx => (80, 320),
             _ => (0, 1),
         };
@@ -1443,6 +1464,7 @@ impl Settings {
                 }
                 K::Notify => c.notify_updates = !c.notify_updates,
                 K::NumberKeys => c.number_keys = !c.number_keys,
+                K::Glass => c.glass = !c.glass,
                 K::Launcher => {
                     c.launcher = !c.launcher;
                     if c.launcher {

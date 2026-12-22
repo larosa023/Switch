@@ -531,16 +531,25 @@ pub enum Snap {
 pub fn snap(h: isize, side: Snap, on: Option<HMONITOR>) {
     unsafe {
         let hw = util::hwnd(h);
+        let work = monitor_work_area(on.unwrap_or_else(|| MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST)));
+        let half = (work.right - work.left) / 2;
+        let r = match side {
+            Snap::Left => RECT { right: work.left + half, ..work },
+            Snap::Right => RECT { left: work.left + half, ..work },
+        };
+        place(h, r);
+    }
+}
+
+/// Move a window so its visible frame fills `r` exactly, restoring it first
+/// if minimized or maximized. Windows 10/11 add invisible resize borders
+/// around most windows; those are compensated so tiles meet edge to edge.
+pub fn place(h: isize, r: RECT) {
+    unsafe {
+        let hw = util::hwnd(h);
         if IsIconic(hw).as_bool() || IsZoomed(hw).as_bool() {
             let _ = ShowWindow(hw, SW_RESTORE);
         }
-        let work = monitor_work_area(on.unwrap_or_else(|| MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST)));
-        let half = (work.right - work.left) / 2;
-        let (x, w) = match side {
-            Snap::Left => (work.left, half),
-            Snap::Right => (work.left + half, (work.right - work.left) - half),
-        };
-        let (y, hh) = (work.top, work.bottom - work.top);
         let mut wr = RECT::default();
         let mut fr = RECT::default();
         let _ = GetWindowRect(hw, &mut wr);
@@ -551,6 +560,82 @@ pub fn snap(h: isize, side: Snap, on: Option<HMONITOR>) {
             dr = wr.right - fr.right;
             db = wr.bottom - fr.bottom;
         }
-        let _ = SetWindowPos(hw, HWND::default(), x - dl, y - dt, w + dl + dr, hh + dt + db, SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = SetWindowPos(
+            hw,
+            HWND::default(),
+            r.left - dl,
+            r.top - dt,
+            (r.right - r.left) + dl + dr,
+            (r.bottom - r.top) + dt + db,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Screen rectangles for tiling `n` windows (2-4) across a work area.
+/// 2: halves (stacked on a portrait screen). 3: one half plus two stacked
+/// quarters, or three columns on an ultrawide. 4: a 2x2 grid.
+pub fn tile_rects(work: RECT, n: usize) -> Vec<RECT> {
+    let (x, y) = (work.left, work.top);
+    let (w, h) = (work.right - work.left, work.bottom - work.top);
+    let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
+    let (hw, hh) = (w / 2, h / 2);
+    match n {
+        0 | 1 => vec![work],
+        2 if h > w => vec![rect(x, y, x + w, y + hh), rect(x, y + hh, x + w, y + h)],
+        2 => vec![rect(x, y, x + hw, y + h), rect(x + hw, y, x + w, y + h)],
+        3 if w as f32 / h.max(1) as f32 >= 2.1 => {
+            let t = w / 3;
+            vec![rect(x, y, x + t, y + h), rect(x + t, y, x + 2 * t, y + h), rect(x + 2 * t, y, x + w, y + h)]
+        }
+        3 if h > w => {
+            let t = h / 3;
+            vec![rect(x, y, x + w, y + t), rect(x, y + t, x + w, y + 2 * t), rect(x, y + 2 * t, x + w, y + h)]
+        }
+        3 => vec![rect(x, y, x + hw, y + h), rect(x + hw, y, x + w, y + hh), rect(x + hw, y + hh, x + w, y + h)],
+        _ => vec![
+            rect(x, y, x + hw, y + hh),
+            rect(x + hw, y, x + w, y + hh),
+            rect(x, y + hh, x + hw, y + h),
+            rect(x + hw, y + hh, x + w, y + h),
+        ],
+    }
+}
+
+/// Tile windows side by side on a monitor, first window in the first slot.
+pub fn tile(hs: &[isize], mon: HMONITOR) {
+    let work = monitor_work_area(mon);
+    for (h, r) in hs.iter().zip(tile_rects(work, hs.len())) {
+        place(*h, r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(r: &RECT) -> i64 {
+        ((r.right - r.left) as i64) * ((r.bottom - r.top) as i64)
+    }
+
+    #[test]
+    fn tiles_cover_the_screen_without_overlap() {
+        for work in [
+            RECT { left: 0, top: 0, right: 2560, bottom: 1400 },
+            RECT { left: -1920, top: 40, right: 0, bottom: 1080 },
+            RECT { left: 0, top: 0, right: 3440, bottom: 1400 },
+            RECT { left: 0, top: 0, right: 1200, bottom: 1880 },
+        ] {
+            for n in 2..=4 {
+                let rs = tile_rects(work, n);
+                assert_eq!(rs.len(), n);
+                let total: i64 = rs.iter().map(area).sum();
+                assert_eq!(total, area(&work), "n={n} work={work:?}");
+                for r in &rs {
+                    assert!(r.left >= work.left && r.right <= work.right && r.top >= work.top && r.bottom <= work.bottom);
+                    assert!(r.right > r.left && r.bottom > r.top);
+                }
+            }
+        }
     }
 }

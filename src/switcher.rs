@@ -146,6 +146,12 @@ pub struct Switcher {
     open_cost: std::time::Duration,
     /// Window-destroyed / title-changed hooks, installed only while open.
     live_hooks: Vec<HWINEVENTHOOK>,
+    /// The render target keeps alpha for the frosted-glass backdrop.
+    rt_glass: bool,
+    /// Windows marked for tiling (Ctrl+Space / Ctrl+click), in marking order.
+    marks: Vec<isize>,
+    /// Monitor the switcher opened on (tiling goes here).
+    mon: isize,
 }
 
 /// How long the last open took (enumerate + layout + first frame), in microseconds.
@@ -261,6 +267,9 @@ pub fn create() -> Result<HWND> {
             app_icons: HashMap::new(),
             open_cost: std::time::Duration::ZERO,
             live_hooks: Vec::new(),
+            rt_glass: false,
+            marks: Vec::new(),
+            mon: 0,
         });
         // Warm up Direct2D so the first Alt+Tab is instant.
         sw().ensure_target();
@@ -403,6 +412,8 @@ impl Switcher {
                 OpenOn::Primary => MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY),
             };
             self.work = winlist::monitor_work_area(mon);
+            self.mon = mon.0 as isize;
+            self.marks.clear();
             self.mon_rect = winlist::monitor_rect(mon);
             let (mut dx, mut dy) = (96u32, 96u32);
             let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
@@ -468,6 +479,43 @@ impl Switcher {
         }
     }
 
+    /// Mark or unmark a window for tiling (up to four).
+    fn toggle_mark(&mut self, idx: usize) {
+        let Some(it) = self.items.get(idx) else { return };
+        let w = &self.all[it.win];
+        if w.launch.is_some() {
+            return;
+        }
+        let h = w.hwnd;
+        match self.marks.iter().position(|m| *m == h) {
+            Some(p) => {
+                self.marks.remove(p);
+            }
+            None if self.marks.len() < 4 => self.marks.push(h),
+            None => return,
+        }
+        // Marking keeps the switcher open, so you can let go of Alt.
+        hook::STICKY.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.render();
+    }
+
+    /// Tile the marked windows side by side on the switcher's monitor.
+    fn tile_marked(&mut self) {
+        let hs = std::mem::take(&mut self.marks);
+        self.restore_fg = None;
+        self.close();
+        winlist::tile(&hs, HMONITOR(self.mon as *mut _));
+        // Bring them all forward; the first one marked ends up focused.
+        for h in hs.iter().rev() {
+            winlist::activate(*h);
+        }
+    }
+
+    fn mark_order(&self, it: &Item) -> Option<usize> {
+        let h = self.all[it.win].hwnd;
+        self.marks.iter().position(|m| *m == h)
+    }
+
     /// Item showing window `h` (or its app's tile when collapsed).
     fn item_for(&self, h: isize) -> Option<usize> {
         if let Some(i) = self.items.iter().position(|it| self.all[it.win].hwnd == h) {
@@ -516,6 +564,7 @@ impl Switcher {
             let (x, y) = self.panel_origin();
             let (w, h) = (self.panel_w.round() as i32, self.panel_h.round() as i32);
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+            self.apply_backdrop();
             self.resize_target(w as u32, h as u32);
             let radius = c.corner_radius;
             let pref = if radius == 0 {
@@ -593,6 +642,9 @@ impl Switcher {
     fn commit(&mut self) {
         if !self.session {
             return;
+        }
+        if self.marks.len() >= 2 {
+            return self.tile_marked();
         }
         let target = self.items.get(self.sel).map(|it| self.all[it.win].clone());
         if target.is_some() {
@@ -1043,6 +1095,7 @@ impl Switcher {
     }
 
     fn drop_window(&mut self, h: isize) {
+        self.marks.retain(|m| *m != h);
         if let Some(t) = self.thumbs.remove(&h) {
             unsafe {
                 let _ = DwmUnregisterThumbnail(t);
@@ -1336,6 +1389,12 @@ impl Switcher {
             add(2, "Minimize\tCtrl+M", MF_STRING);
             add(3, if w.maximized { "Restore\tCtrl+Up" } else { "Maximize\tCtrl+Up" }, MF_STRING);
             add(4, "Pin on top\tCtrl+P", if w.topmost { MF_CHECKED } else { MF_STRING });
+            let marked = self.marks.contains(&w.hwnd);
+            add(16, "Mark for tiling\tCtrl+Space", if marked { MF_CHECKED } else if self.marks.len() >= 4 { MF_GRAYED } else { MF_STRING });
+            let would_tile = self.marks.len() + if marked { 0 } else { 1 };
+            if !self.marks.is_empty() && would_tile >= 2 && would_tile <= 4 {
+                add(17, &format!("Tile {would_tile} windows side by side\tCtrl+Enter"), MF_STRING);
+            }
             add(12, "Snap left\tCtrl+Shift+Left", MF_STRING);
             add(13, "Snap right\tCtrl+Shift+Right", MF_STRING);
             if self.fg_hwnd != w.hwnd {
@@ -1381,6 +1440,13 @@ impl Switcher {
                 2 => self.act(idx, Act::Minimize),
                 3 => self.act(idx, Act::Maximize),
                 4 => self.act(idx, Act::Pin),
+                16 => self.toggle_mark(idx),
+                17 => {
+                    if !self.marks.contains(&w.hwnd) {
+                        self.marks.push(w.hwnd);
+                    }
+                    self.commit();
+                }
                 12 => self.act(idx, Act::SnapLeft),
                 13 => self.act(idx, Act::SnapRight),
                 14 => self.act(idx, Act::SideBySide),
@@ -1405,6 +1471,17 @@ impl Switcher {
         let shift = flags & KEY_SHIFT != 0;
         let vkk = VIRTUAL_KEY(vk as u16);
         if ctrl {
+            // Ctrl+Space marks windows to tile; Ctrl+Enter tiles them.
+            if vkk == VK_SPACE {
+                return self.toggle_mark(self.sel);
+            }
+            if vkk == VK_RETURN {
+                let sel_marked = self.items.get(self.sel).and_then(|it| self.mark_order(it)).is_some();
+                if !sel_marked && !self.marks.is_empty() && self.marks.len() < 4 {
+                    self.toggle_mark(self.sel);
+                }
+                return self.commit();
+            }
             let a = match vkk {
                 VK_UP => Some(Act::Maximize),
                 VK_DOWN => Some(Act::Minimize),
@@ -1468,7 +1545,10 @@ impl Switcher {
         }
         match vkk {
             VK_ESCAPE => {
-                if self.query.is_empty() {
+                if !self.marks.is_empty() {
+                    self.marks.clear();
+                    self.render();
+                } else if self.query.is_empty() {
                     self.close();
                 } else {
                     self.query.clear();
@@ -1572,13 +1652,42 @@ impl Switcher {
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
         }
-        if let Ok(rt) = gfx().create_target(self.hwnd, rc.right as u32, rc.bottom as u32) {
+        if let Ok(rt) = gfx().create_target_ex(self.hwnd, rc.right as u32, rc.bottom as u32, self.rt_glass) {
             let base = gfx::as_rt(&rt);
             self.brush = gfx::make_brush(&base).ok();
             self.brush2 = gfx::make_brush(&base).ok();
             self.rtb = Some(base);
             self.rt = Some(rt);
             self.icons.clear();
+        }
+    }
+
+    /// Frosted glass: the system acrylic backdrop behind a translucent page.
+    /// Switching modes needs a render target with (or without) alpha.
+    fn apply_backdrop(&mut self) {
+        let want = cfg().glass && glass_supported();
+        if want != self.rt_glass {
+            self.rt_glass = want;
+            self.rt = None;
+            self.rtb = None;
+            self.brush = None;
+            self.brush2 = None;
+            self.icons.clear();
+            self.app_icons.clear();
+        }
+        unsafe {
+            let m = if want { -1 } else { 0 };
+            let margins = windows::Win32::UI::Controls::MARGINS {
+                cxLeftWidth: m,
+                cxRightWidth: m,
+                cyTopHeight: m,
+                cyBottomHeight: m,
+            };
+            let _ = DwmExtendFrameIntoClientArea(self.hwnd, &margins);
+            let kind = if want { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE };
+            let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const _, 4);
+            let dark: BOOL = self.pal.dark.into();
+            let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
         }
     }
 
@@ -1669,7 +1778,17 @@ impl Switcher {
         let s = self.scale;
         unsafe {
             rt.BeginDraw();
-            rt.Clear(Some(&pal.bg.d2d()));
+            if self.rt_glass {
+                // Let the acrylic through, tinted with the theme color.
+                rt.Clear(Some(&C(0.0, 0.0, 0.0, 0.0).d2d()));
+                let tint = pal.bg.a(cfg().glass_tint as f32 / 100.0);
+                rt.FillRectangle(
+                    &R::new(0.0, 0.0, self.panel_w, self.panel_h).d2d(),
+                    brush_for(&self.brush, tint),
+                );
+            } else {
+                rt.Clear(Some(&pal.bg.d2d()));
+            }
             let z = self.zoom;
             let (cx, cy) = (self.panel_w / 2.0, self.panel_h / 2.0);
             rt.SetTransform(&Matrix3x2 { M11: z, M12: 0.0, M21: 0.0, M22: z, M31: cx * (1.0 - z), M32: cy * (1.0 - z) });
@@ -1758,6 +1877,9 @@ impl Switcher {
         if self.grouping == Grouping::Cluster {
             meta.push_str(" \u{00B7} grouped");
         }
+        if !self.marks.is_empty() {
+            meta = format!("{} marked \u{00B7} {}", self.marks.len(), meta);
+        }
         let meta_w = gfx().measure(&meta, &f.meta) + 4.0;
         let text_r = R::new(r.x + 38.0 * s, r.y, r.w - 38.0 * s - meta_w - 16.0 * s, r.h);
         if self.query.is_empty() {
@@ -1779,6 +1901,15 @@ impl Switcher {
     }
 
     fn draw_hints(&self, p: &Painter, f: &Fmts, pal: &Palette) {
+        if !self.marks.is_empty() {
+            let n = self.marks.len();
+            let t = if n >= 2 {
+                format!("{n} marked   \u{21B5} tile them side by side   Ctrl+Space mark more (up to 4)   Esc clear marks")
+            } else {
+                "1 marked   Ctrl+Space mark another window to tile with it   Esc clear marks".to_string()
+            };
+            return p.text(&t, &f.hint, self.footer_r, pal.accent);
+        }
         let hints = if self.layout == Layout::List {
             "\u{2191}\u{2193} move   \u{21B5} switch   Esc close   Del close window   Ctrl+L layout   Right-click for more"
         } else {
@@ -1883,10 +2014,22 @@ impl Switcher {
 
     /// "1".."9" badge in front of the first nine windows (number keys).
     fn draw_number(&self, p: &Painter, f: &Fmts, pal: &Palette, i: usize, it: &Item) {
+        let s = self.scale;
+        if let Some(order) = self.mark_order(it) {
+            // Marked for tiling: accent outline plus its slot number.
+            p.stroke(it.tile, self.m().radius, pal.accent.a(0.85), 1.5 * s);
+            let r = if cfg().number_keys && i < 9 {
+                R::new(it.icon.x - 22.0 * s, it.icon.y + it.icon.h / 2.0 - 8.5 * s, 17.0 * s, 17.0 * s)
+            } else {
+                it.icon.inset(-1.0 * s)
+            };
+            p.circle(r.x + r.w / 2.0, r.y + r.h / 2.0, r.w / 2.0 + 1.0 * s, pal.accent);
+            p.text(&(order + 1).to_string(), &f.badge, r, pal.on_accent);
+            return;
+        }
         if !cfg().number_keys || i >= 9 || !self.query.is_empty() {
             return;
         }
-        let s = self.scale;
         let r = R::new(it.icon.x - 22.0 * s, it.icon.y + it.icon.h / 2.0 - 8.5 * s, 17.0 * s, 17.0 * s);
         let sel = i == self.sel;
         p.fill(r, 4.0 * s, if sel { pal.accent } else { pal.surface_hover });
@@ -2007,6 +2150,18 @@ struct Metrics {
     radius: f32,
 }
 
+fn glass_supported() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(util::glass_supported)
+}
+
+/// Set a brush's color and hand it back (for one-off fills outside a Painter).
+fn brush_for(b: &Option<ID2D1SolidColorBrush>, c: C) -> &ID2D1SolidColorBrush {
+    let b = b.as_ref().expect("brush");
+    unsafe { b.SetColor(&c.d2d()) };
+    b
+}
+
 fn fit_rect(area: R, aspect: f32) -> R {
     let a_area = area.w / area.h.max(1.0);
     if aspect > a_area {
@@ -2097,8 +2252,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_LBUTTONUP => {
             let (x, y) = mouse_xy(s, l);
+            let ctrl_click = w.0 & 0x0008 != 0; // MK_CONTROL
             match s.hit(x, y) {
                 (_, Some((i, b))) => s.act(i, Switcher::btn_act(b)),
+                (Some(i), None) if ctrl_click => {
+                    s.sel = i;
+                    s.toggle_mark(i);
+                    s.kick();
+                }
                 (Some(i), None) => {
                     s.sel = i;
                     s.commit();

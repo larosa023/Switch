@@ -89,6 +89,10 @@ pub struct Config {
     pub dim_background: bool,
     /// 0-80 (%).
     pub dim_amount: u32,
+    /// Frosted-glass (acrylic) background on Windows 11.
+    pub glass: bool,
+    /// How much of the theme color covers the glass, 20-95 (%).
+    pub glass_tint: u32,
     pub anim_speed: AnimSpeed,
 
     // ---- Layout
@@ -160,6 +164,8 @@ impl Default for Config {
             highlight: Highlight::Both,
             dim_background: false,
             dim_amount: 30,
+            glass: false,
+            glass_tint: 62,
             anim_speed: AnimSpeed::Normal,
             layout: Layout::Grid,
             preview_px: 150,
@@ -218,6 +224,7 @@ impl Config {
         self.preview_px = self.preview_px.clamp(80, 320);
         self.corner_radius = self.corner_radius.min(24);
         self.dim_amount = self.dim_amount.min(80);
+        self.glass_tint = self.glass_tint.clamp(20, 95);
         self.show_delay_ms = self.show_delay_ms.min(500);
     }
 

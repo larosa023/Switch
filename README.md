@@ -12,9 +12,10 @@ A fast, lightweight, modern Alt-Tab replacement for Windows 10 and 11.
 - **Three layouts**: Grid, single Row, or a compact List with a large live preview of the selected window (Ctrl+L cycles them)
 - **Fuzzy type-to-search**: "vsc" finds Visual Studio Code, and matched letters are highlighted
 - **Grouping**: off, windows of the same app kept together, or collapsed to one tile per app (Ctrl+G cycles them). Sort by recent, app or title
+- **Tile windows side by side**: mark up to four with Ctrl+Space (or Ctrl+click), then press Enter for halves, thirds or a 2×2 grid
 - **Window actions** from the keyboard, the hover buttons or the right-click menu: close, close every window of an app, minimize, maximize, snap left/right, side by side, pin on top, move to another monitor, new window, open file location, favorite, hide the app
 - **Multi-monitor and virtual desktops**: open on the cursor's monitor, the active window's monitor or the primary one; show all monitors or only the current one; optionally include other virtual desktops
-- **Customizable look**: System, Light, Dark or pure-Black theme; Windows or custom accent color; corner radius; text size; selection style; animation speed; desktop dimming; position (center, top or bottom); labels; icons; search bar; key hints. The settings window has a live preview
+- **Customizable look**: optional Windows 11 frosted glass; System, Light, Dark or pure-Black theme; Windows or custom accent color; corner radius; text size; selection style; animation speed; desktop dimming; position (center, top or bottom); labels; icons; search bar; key hints. The settings window has a live preview
 - **Lightweight**: about 0.7 MB, with no runtime and nothing running while the switcher is hidden. Memory goes back to Windows when idle, and animations are vsync-paced
 - **Tray app** with a sidebar settings window, Start with Windows, Restart as administrator, and a **built-in updater** that shows release notes and can install updates automatically
 
@@ -44,6 +45,7 @@ It's a single exe of under 1 MB, with no installer and no runtime. Settings are 
 | Ctrl+Shift+Left / Right | Snap the window to the left / right half |
 | Ctrl+S | Put it side by side with the window you came from |
 | Ctrl+F | Make the app a favorite (its windows come first) |
+| Ctrl+Space, Ctrl+click | Mark windows (up to 4); Enter then tiles them side by side |
 | Ctrl+P | Pin the window always on top (toggle) |
 | Ctrl+N / Ctrl+O | New window of the app / open its file location |
 | Ctrl+H | Hide this app from Switch (undo in Settings → Hidden apps) |

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+**New**
+- Frosted glass: an optional blurred, see-through background for the switcher, like Windows 11's own menus. Turn it on in Settings → Appearance, and use **Glass tint** to set how much theme color covers the blur. Needs Windows 11 22H2 or newer; older versions keep the solid background
+- Tile windows side by side in one move: mark up to four windows with **Ctrl+Space** (or Ctrl+click, or the right-click menu), then press **Enter**. Two windows split the screen in half, three put one on the left and two stacked on the right (three columns on an ultrawide), and four make a 2×2 grid. Marked windows show their slot number, and Esc clears the marks
+- Marking windows keeps the switcher open, so you can let go of Alt while you pick
+
 ## 0.4.0
 
 A polish release: smoother, faster and more reliable everywhere.

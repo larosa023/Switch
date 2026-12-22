@@ -217,3 +217,16 @@ pub fn install_panic_log() {
         log(&format!("CRASH v{} at {loc}: {msg}", env!("CARGO_PKG_VERSION")));
     }));
 }
+
+/// Windows build number (e.g. 22631), or 0 if unknown.
+pub fn windows_build() -> u32 {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    reg_get_string(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// The system acrylic backdrop for popups needs Windows 11 22H2 (build 22621).
+pub fn glass_supported() -> bool {
+    windows_build() >= 22621
+}

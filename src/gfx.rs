@@ -109,12 +109,18 @@ impl Gfx {
     }
 
     pub fn create_target(&self, hwnd: HWND, w: u32, h: u32) -> Result<ID2D1HwndRenderTarget> {
+        self.create_target_ex(hwnd, w, h, false)
+    }
+
+    /// `alpha`: keep per-pixel transparency, so DWM's frosted-glass backdrop
+    /// shows through wherever the page isn't fully opaque.
+    pub fn create_target_ex(&self, hwnd: HWND, w: u32, h: u32, alpha: bool) -> Result<ID2D1HwndRenderTarget> {
         unsafe {
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                    alphaMode: if alpha { D2D1_ALPHA_MODE_PREMULTIPLIED } else { D2D1_ALPHA_MODE_IGNORE },
                 },
                 dpiX: 96.0,
                 dpiY: 96.0,
