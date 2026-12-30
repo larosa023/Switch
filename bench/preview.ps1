@@ -21,6 +21,8 @@ New-Item -ItemType Directory -Force "$data\Switch" | Out-Null
 Set-Content "$data\Switch\settings.json" '{"auto_update": false, "notify_updates": false, "theme": "dark"}'
 $env:APPDATA = $data
 & $Exe --quit; Start-Sleep 1
+# Run ffmpeg without a console window of its own (it would show up in the switcher).
+$hide = @{ WindowStyle = "Hidden" }
 $p = Start-Process $Exe -ArgumentList "--background" -PassThru
 [void]$p.WaitForInputIdle(10000)
 Start-Sleep -Seconds 5
@@ -33,7 +35,7 @@ Start-Sleep -Milliseconds 600
 $r = New-Object W+RECT
 [void][W]::GetWindowRect((Overlay), [ref]$r)
 [W]::Tap($VK_ESC); Wait-Hidden; Start-Sleep -Milliseconds 500
-$pad = 28
+$pad = 12
 $x = [math]::Max(0, $r.Left - $pad); $y = [math]::Max(0, $r.Top - $pad)
 $w = ($r.Right - $r.Left) + 2 * $pad; $h = ($r.Bottom - $r.Top) + 2 * $pad
 $w -= $w % 2; $h -= $h % 2
@@ -44,7 +46,7 @@ Open-Sticky; [void](Wait-Visible); Start-Sleep -Milliseconds 700
 & $ff -hide_banner -loglevel error -y -f gdigrab -framerate 1 -i desktop -frames:v 1 "$OutDir\screen.png"
 [W]::Tap($VK_ESC); Wait-Hidden; Start-Sleep -Milliseconds 500
 
-$rec = Start-Process $ff -ArgumentList "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "30", "-offset_x", "$x", "-offset_y", "$y", "-video_size", "${w}x${h}", "-draw_mouse", "0", "-i", "desktop", "-t", "11", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "$OutDir\preview.mp4" -PassThru
+$rec = Start-Process $ff -ArgumentList "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "30", "-offset_x", "$x", "-offset_y", "$y", "-video_size", "${w}x${h}", "-draw_mouse", "0", "-i", "desktop", "-t", "11", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "$OutDir\preview.mp4" -PassThru @hide
 Start-Sleep -Milliseconds 900
 Open-Sticky
 Start-Sleep -Milliseconds 900

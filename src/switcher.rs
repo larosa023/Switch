@@ -277,8 +277,8 @@ pub fn create() -> Result<HWND> {
             marks: Vec::new(),
             mon: 0,
         });
-        // Direct2D is set up by `warm_up` a few seconds after start (or by the
-        // first Alt+Tab, whichever comes first), so start-up stays quick.
+        // Warm up Direct2D so the first Alt+Tab is instant.
+        sw().ensure_target();
         Ok(hwnd)
     }
 }
@@ -305,13 +305,6 @@ pub fn warm_up() {
         let _ = s.icon_for(i);
     }
     s.all.clear();
-    // Start-up work is done: hand its memory back after a minute idle, the
-    // same as after a switcher session.
-    if cfg().trim_memory {
-        unsafe {
-            SetTimer(s.hwnd, TIMER_TRIM, 60_000, None);
-        }
-    }
 }
 
 pub fn is_active() -> bool {

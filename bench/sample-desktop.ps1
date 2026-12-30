@@ -58,5 +58,23 @@ Start-Process powershell.exe -ArgumentList "-NoExit", "-Command", "`$host.UI.Raw
 Start-Sleep -Seconds 1
 Start-Process charmap.exe
 Start-Sleep -Seconds 3
-Write-Host "Sample windows:"
-Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName, MainWindowTitle | Format-Table -AutoSize | Out-String | Write-Host
+
+# Hide every other window the build machine has open (its own consoles and
+# dialogs), so only the sample windows above show up.
+$keep = @("Weather", "Recipes - Weeknight dinners", "Calendar - December", "Music - Now playing",
+    "Grocery list.txt - Notepad", "Meeting notes.txt - Notepad", "Packing list.txt - Notepad",
+    "Photos - File Explorer", "Projects - File Explorer", "Build", "Character Map")
+$shell = @("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+$sample = @()
+foreach ($w in [W]::Windows()) {
+    $h, $cls, $title = $w -split "\|", 3
+    if ($shell -contains $cls) { continue }
+    if ($keep -contains $title) { $sample += [IntPtr][long]$h; continue }
+    Write-Host "hiding: $cls"
+    [void][W]::ShowWindow([IntPtr][long]$h, 0)
+}
+# Bring each sample window forward once so every one has painted (and the
+# most recently used order looks natural).
+foreach ($h in $sample) { [W]::Focus($h); Start-Sleep -Milliseconds 350 }
+Write-Host "Sample windows: $($sample.Count)"
+[W]::Windows() | ForEach-Object { ($_ -split "\|", 3)[2] } | Write-Host

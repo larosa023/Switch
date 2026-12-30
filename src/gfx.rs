@@ -129,7 +129,9 @@ impl Gfx {
             let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd,
                 pixelSize: D2D_SIZE_U { width: w.max(1), height: h.max(1) },
-                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                // Don't wait for vsync inside EndDraw: animation frames are already
+                // paced by DwmFlush, and DWM composes without tearing anyway.
+                presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
             };
             let rt = self.d2d.CreateHwndRenderTarget(&props, &hprops)?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);

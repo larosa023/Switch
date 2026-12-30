@@ -32,6 +32,24 @@ public static class W {
         SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
     }
     public static void Tap(ushort vk) { Key(vk, false); Key(vk, true); }
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    // Visible top-level windows with a title, as "hwnd|class|title".
+    public static string[] Windows() {
+        var list = new System.Collections.Generic.List<string>();
+        EnumWindows((h, l) => {
+            if (!IsWindowVisible(h)) return true;
+            var t = new System.Text.StringBuilder(512); GetWindowText(h, t, 512);
+            if (t.Length == 0) return true;
+            var c = new System.Text.StringBuilder(256); GetClassName(h, c, 256);
+            list.Add(h.ToInt64() + "|" + c + "|" + t);
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
 }
 "@
 

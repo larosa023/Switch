@@ -168,8 +168,10 @@ fn main() {
 
         // First update check shortly after start, then every 6 hours.
         SetTimer(main, TIMER_UPDATE, 20_000, None);
-        // App index for launch-from-search: built in the background with the
-        // warm-up below (so it doesn't compete with start-up), refreshed hourly.
+        // App index for launch-from-search: build now (background), refresh hourly.
+        if config::cfg().launcher {
+            apps::refresh_async();
+        }
         SetTimer(main, TIMER_APPS, 60 * 60 * 1000, None);
         SetTimer(main, TIMER_WARM, 3000, None);
 
@@ -411,9 +413,6 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_TIMER if w.0 == TIMER_WARM => {
             let _ = KillTimer(h, TIMER_WARM);
-            if config::cfg().launcher {
-                apps::refresh_async();
-            }
             switcher::warm_up();
             LRESULT(0)
         }
