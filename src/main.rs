@@ -7,6 +7,7 @@ mod apps;
 mod fuzzy;
 mod gfx;
 mod hook;
+mod perf;
 mod settings_ui;
 mod switcher;
 mod updater;

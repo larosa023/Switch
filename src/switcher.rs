@@ -603,6 +603,7 @@ impl Switcher {
         }
         self.session = false;
         hook::end_session();
+        crate::perf::session_end();
         for hk in self.live_hooks.drain(..) {
             unsafe {
                 let _ = UnhookWinEvent(hk);
@@ -1037,6 +1038,10 @@ impl Switcher {
     }
 
     fn update_thumbs(&mut self) {
+        crate::perf_time!(crate::perf::thumbs, { self.update_thumbs_now() })
+    }
+
+    fn update_thumbs_now(&mut self) {
         if !self.visible {
             return;
         }
@@ -1132,6 +1137,7 @@ impl Switcher {
         if !self.animating {
             self.animating = true;
             self.t_last = Instant::now();
+            crate::perf::anim_start();
             unsafe {
                 let _ = PostMessageW(self.hwnd, WM_SW_ANIM, WPARAM(0), LPARAM(0));
             }
@@ -1146,6 +1152,7 @@ impl Switcher {
             self.animating = false;
             return;
         }
+        crate::perf::frame();
         let f = cfg().anim_factor().max(0.01);
         let now = Instant::now();
         let dt = (now - self.t_last).as_secs_f32().min(0.05);
@@ -1763,6 +1770,10 @@ impl Switcher {
     }
 
     fn render(&mut self) {
+        crate::perf_time!(crate::perf::render, { self.render_frame() })
+    }
+
+    fn render_frame(&mut self) {
         self.ensure_target();
         self.ensure_fmts();
         let show_icons = cfg().show_icons;

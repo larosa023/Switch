@@ -1,0 +1,62 @@
+# Small Win32 helpers for the benchmark and preview scripts (keyboard input,
+# finding Switch's windows). Dot-source this file.
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class W {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
+    [DllImport("user32.dll")] public static extern bool SetSysColors(int n, int[] el, int[] rgb);
+    public static void Key(ushort vk, bool up) {
+        var i = new INPUT[1];
+        i[0].type = 1;
+        i[0].ki.wVk = vk;
+        i[0].ki.dwFlags = up ? 2u : 0u;
+        SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static void Tap(ushort vk) { Key(vk, false); Key(vk, true); }
+}
+"@
+
+$VK_TAB = 0x09; $VK_CTRL = 0x11; $VK_ALT = 0x12; $VK_ESC = 0x1B
+$VK_LEFT = 0x25; $VK_RIGHT = 0x27; $VK_BACK = 0x08
+
+# Ctrl+Alt+Tab: opens Switch and keeps it open (sticky).
+function Open-Sticky {
+    [W]::Key($VK_CTRL, $false); [W]::Key($VK_ALT, $false)
+    [W]::Tap($VK_TAB)
+    [W]::Key($VK_ALT, $true); [W]::Key($VK_CTRL, $true)
+}
+
+function Overlay { [W]::FindWindow("Switch.Overlay", $null) }
+
+# Waits until the overlay is visible; returns milliseconds waited, or -1.
+function Wait-Visible([double]$timeoutMs = 3000) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $h = Overlay
+    while ($sw.Elapsed.TotalMilliseconds -lt $timeoutMs) {
+        if ($h -eq [IntPtr]::Zero) { $h = Overlay }
+        elseif ([W]::IsWindowVisible($h)) { return $sw.Elapsed.TotalMilliseconds }
+        [Threading.Thread]::Sleep(0)
+    }
+    return -1
+}
+
+function Wait-Hidden([double]$timeoutMs = 3000) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalMilliseconds -lt $timeoutMs) {
+        if (-not [W]::IsWindowVisible((Overlay))) { return }
+        Start-Sleep -Milliseconds 5
+    }
+}
+
+function Type-Text([string]$s) {
+    foreach ($ch in $s.ToUpper().ToCharArray()) { [W]::Tap([uint16][char]$ch); Start-Sleep -Milliseconds 140 }
+}

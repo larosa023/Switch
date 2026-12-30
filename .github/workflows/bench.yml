@@ -1,0 +1,65 @@
+# Performance benchmark: builds this commit and a base commit with the `perf`
+# feature (frame timing), runs both on the same runner over the same sample
+# windows, and uploads the numbers. Also records the README preview clip.
+# Run it from the Actions tab; it never publishes anything.
+name: Bench
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Commit to compare against"
+        required: false
+  push:
+    branches: ["claude/**"]
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    env:
+      BASE: ${{ github.event.inputs.base || 'BASE_SHA' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --release
+      - name: Build
+        shell: pwsh
+        run: |
+          cargo build --release
+          Copy-Item target/release/Switch.exe "$env:RUNNER_TEMP/Switch-release.exe"
+          cargo build --release --features perf
+          Copy-Item target/release/Switch.exe "$env:RUNNER_TEMP/Switch-head.exe"
+          $base = $env:BASE
+          if ($base -eq 'BASE_SHA') { $base = 'HEAD' }
+          git worktree add "$env:RUNNER_TEMP/base" $base
+          Push-Location "$env:RUNNER_TEMP/base"
+          $env:CARGO_TARGET_DIR = "$env:GITHUB_WORKSPACE/target"
+          cargo build --release --features perf
+          Pop-Location
+          Copy-Item target/release/Switch.exe "$env:RUNNER_TEMP/Switch-base.exe"
+          Get-ChildItem "$env:RUNNER_TEMP/*.exe" | Format-Table Name, Length
+      - name: Sample windows
+        shell: pwsh
+        run: ./bench/sample-desktop.ps1
+      - name: Measure
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          # Alternate the two builds so drift on the runner hits both equally.
+          foreach ($round in 1, 2) {
+            foreach ($b in "base", "head") {
+              ./bench/bench.ps1 -Exe "$env:RUNNER_TEMP/Switch-$b.exe" -Out "out/$b-$round.json"
+            }
+          }
+      - name: Preview
+        if: always()
+        shell: pwsh
+        run: ./bench/preview.ps1 -Exe "$env:RUNNER_TEMP/Switch-release.exe" -OutDir out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ github.sha }}
+          path: out
