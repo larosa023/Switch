@@ -14,6 +14,16 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
     [DllImport("user32.dll")] public static extern bool SetSysColors(int n, int[] el, int[] rgb);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong cycles);
+    public static double Mcycles(IntPtr h) { ulong c; QueryProcessCycleTime(h, out c); return c / 1e6; }
+    // Focus a window the way Switch itself does: an Alt tap (with a dummy key
+    // so no menu bar opens) unlocks SetForegroundWindow.
+    public static void Focus(IntPtr h) {
+        Key(0x12, false); Key(0xE8, false); Key(0xE8, true); Key(0x12, true);
+        SetForegroundWindow(h);
+    }
     public static void Key(ushort vk, bool up) {
         var i = new INPUT[1];
         i[0].type = 1;
@@ -35,7 +45,8 @@ function Open-Sticky {
     [W]::Key($VK_ALT, $true); [W]::Key($VK_CTRL, $true)
 }
 
-function Overlay { [W]::FindWindow("Switch.Overlay", $null) }
+# (PowerShell turns $null into "" for string arguments, so pass the real title.)
+function Overlay { [W]::FindWindow("Switch.Overlay", "Switch") }
 
 # Waits until the overlay is visible; returns milliseconds waited, or -1.
 function Wait-Visible([double]$timeoutMs = 3000) {

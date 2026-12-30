@@ -49,14 +49,25 @@ Start-Sleep -Seconds 1
 $p.Refresh(); $ws_start = $p.WorkingSet64; $priv_start = $p.PrivateMemorySize64
 Start-Sleep -Seconds 9          # past the icon warm-up at 3 s
 $p.Refresh(); $ws_idle = $p.WorkingSet64; $priv_idle = $p.PrivateMemorySize64
-$cpu0 = $p.TotalProcessorTime.TotalMilliseconds
+$cpu0 = $p.TotalProcessorTime.TotalMilliseconds; $cyc0 = [W]::Mcycles($p.Handle)
 Start-Sleep -Seconds 30
-$p.Refresh(); $idle_cpu = $p.TotalProcessorTime.TotalMilliseconds - $cpu0
+$p.Refresh(); $idle_cpu = $p.TotalProcessorTime.TotalMilliseconds - $cpu0; $idle_cyc = [W]::Mcycles($p.Handle) - $cyc0
 $handles_idle = $p.HandleCount
+
+# ---- Switching between other apps while Switch sits in the tray
+$targets = @(Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -ne "Switch" } | ForEach-Object { $_.MainWindowHandle })
+$cyc0 = [W]::Mcycles($p.Handle)
+for ($i = 0; $i -lt 120; $i++) { [W]::Focus($targets[$i % $targets.Count]); Start-Sleep -Milliseconds 40 }
+Start-Sleep -Milliseconds 500
+$focus_cyc = [W]::Mcycles($p.Handle) - $cyc0
+
+# Long idle: memory once start-up work has settled (75 s after launch).
+Start-Sleep -Seconds 24
+$p.Refresh(); $ws_idle_long = $p.WorkingSet64
 
 # ---- Open / navigate / close cycles
 $lat = @()
-$p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalMilliseconds
+$p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalMilliseconds; $cyc0 = [W]::Mcycles($p.Handle)
 [W]::SetCursorPos(4, 400) | Out-Null
 for ($i = 0; $i -lt $Cycles; $i++) {
     Open-Sticky
@@ -71,6 +82,7 @@ for ($i = 0; $i -lt $Cycles; $i++) {
 }
 $p.Refresh()
 $cycle_cpu = ($p.TotalProcessorTime.TotalMilliseconds - $cpu0) / [math]::Max(1, $Cycles)
+$cycle_cyc = ([W]::Mcycles($p.Handle) - $cyc0) / [math]::Max(1, $Cycles)
 $ws_after = $p.WorkingSet64; $priv_after = $p.PrivateMemorySize64; $ws_peak = $p.PeakWorkingSet64
 $handles_after = $p.HandleCount
 Start-Sleep -Seconds $TrimWaitSec
@@ -95,10 +107,14 @@ $res = [ordered]@{
     ws_idle_mb         = [math]::Round($ws_idle / 1MB, 2)
     private_idle_mb    = [math]::Round($priv_idle / 1MB, 2)
     idle_cpu_ms_30s    = [math]::Round($idle_cpu, 1)
+    idle_mcycles_30s   = [math]::Round($idle_cyc, 2)
+    focus_mcycles_120  = [math]::Round($focus_cyc, 2)
+    ws_idle_75s_mb     = [math]::Round($ws_idle_long / 1MB, 2)
     handles_idle       = $handles_idle
     open_ms_median     = [math]::Round((Median $lat), 2)
     open_ms_all        = @($lat | ForEach-Object { [math]::Round($_, 1) })
     cpu_ms_per_session = [math]::Round($cycle_cpu, 1)
+    mcycles_per_session = [math]::Round($cycle_cyc, 2)
     ws_after_mb        = [math]::Round($ws_after / 1MB, 2)
     private_after_mb   = [math]::Round($priv_after / 1MB, 2)
     ws_peak_mb         = [math]::Round($ws_peak / 1MB, 2)

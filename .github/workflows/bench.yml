@@ -16,7 +16,7 @@ jobs:
   bench:
     runs-on: windows-latest
     env:
-      BASE: ${{ github.event.inputs.base || 'BASE_SHA' }}
+      BASE: ${{ github.event.inputs.base || 'fb5eae61ac2e52e954518d46d1ed7f011b1483d8' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,7 +33,7 @@ jobs:
           cargo build --release --features perf
           Copy-Item target/release/Switch.exe "$env:RUNNER_TEMP/Switch-head.exe"
           $base = $env:BASE
-          if ($base -eq 'BASE_SHA') { $base = 'HEAD' }
+          if ($base -eq 'fb5eae61ac2e52e954518d46d1ed7f011b1483d8') { $base = 'HEAD' }
           git worktree add "$env:RUNNER_TEMP/base" $base
           Push-Location "$env:RUNNER_TEMP/base"
           $env:CARGO_TARGET_DIR = "$env:GITHUB_WORKSPACE/target"

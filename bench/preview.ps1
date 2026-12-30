@@ -59,4 +59,18 @@ Start-Sleep -Milliseconds 700
 [W]::Tap($VK_ESC)
 $rec | Wait-Process -Timeout 30
 & $Exe --quit
+
+# A GIF for the README (GitHub plays GIFs inline), at full size.
+& $ff -hide_banner -loglevel error -y -i "$OutDir\preview.mp4" -vf "fps=20,split[a][b];[a]palettegen=max_colors=192:stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a:diff_mode=rectangle" "$OutDir\preview.gif"
 Get-ChildItem $OutDir | Format-Table Name, Length | Out-String | Write-Host
+
+# Artifact downloads aren't always reachable from where this is reviewed, so
+# also print the media into the log as base64.
+foreach ($f in "preview.gif", "screen.png") {
+    $path = Join-Path $OutDir $f
+    if (-not (Test-Path $path)) { continue }
+    $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+    Write-Host "=====BEGIN $f====="
+    for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host $b64.Substring($i, [math]::Min(4000, $b64.Length - $i)) }
+    Write-Host "=====END $f====="
+}

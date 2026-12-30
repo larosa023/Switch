@@ -123,6 +123,10 @@ pub struct Switcher {
     preview_r: R,
 
     thumbs: HashMap<isize, isize>,
+    /// Source size of each thumbnail, so animation frames don't ask DWM again.
+    thumb_src: HashMap<isize, (i32, i32)>,
+    /// Last properties sent for each thumbnail; unchanged ones aren't resent.
+    thumb_sent: HashMap<isize, (bool, [i32; 4], u8)>,
     icons: HashMap<isize, Option<ID2D1Bitmap>>,
 
     hover: Option<usize>,
@@ -250,6 +254,8 @@ pub fn create() -> Result<HWND> {
             footer_r: R::default(),
             preview_r: R::default(),
             thumbs: HashMap::new(),
+            thumb_src: HashMap::new(),
+            thumb_sent: HashMap::new(),
             icons: HashMap::new(),
             hover: None,
             hover_btn: None,
@@ -271,17 +277,8 @@ pub fn create() -> Result<HWND> {
             marks: Vec::new(),
             mon: 0,
         });
-        // Warm up Direct2D so the first Alt+Tab is instant.
-        sw().ensure_target();
-        SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            HMODULE::default(),
-            Some(on_foreground),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        );
+        // Direct2D is set up by `warm_up` a few seconds after start (or by the
+        // first Alt+Tab, whichever comes first), so start-up stays quick.
         Ok(hwnd)
     }
 }
@@ -308,6 +305,13 @@ pub fn warm_up() {
         let _ = s.icon_for(i);
     }
     s.all.clear();
+    // Start-up work is done: hand its memory back after a minute idle, the
+    // same as after a switcher session.
+    if cfg().trim_memory {
+        unsafe {
+            SetTimer(s.hwnd, TIMER_TRIM, 60_000, None);
+        }
+    }
 }
 
 pub fn is_active() -> bool {
@@ -385,6 +389,20 @@ impl Switcher {
                 if !hk.is_invalid() {
                     self.live_hooks.push(hk);
                 }
+            }
+            // Focus changes only matter while the switcher is open, so Switch
+            // isn't woken up every time you change windows the rest of the day.
+            let hk = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                HMODULE::default(),
+                Some(on_foreground),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            if !hk.is_invalid() {
+                self.live_hooks.push(hk);
             }
         }
         hook::UI_ACK.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -627,6 +645,8 @@ impl Switcher {
                 self.visible = false;
             }
             self.thumbs.clear();
+            self.thumb_src.clear();
+            self.thumb_sent.clear();
             self.items.clear();
             self.all.clear();
             if let Some(prev) = self.restore_fg.take() {
@@ -1054,6 +1074,7 @@ impl Switcher {
             self.items.iter().filter(|it| it.visible).map(|it| (self.all[it.win].hwnd, it.thumb_area)).collect()
         };
         let opacity = (self.fade.clamp(0.0, 1.0) * 255.0) as u8;
+        let animating = self.animating;
         unsafe {
             for w in &self.all {
                 if w.launch.is_some() {
@@ -1065,6 +1086,7 @@ impl Switcher {
                     (None, Some(_)) => match DwmRegisterThumbnail(self.hwnd, util::hwnd(w.hwnd)) {
                         Ok(t) => {
                             self.thumbs.insert(w.hwnd, t);
+                            self.thumb_sent.remove(&w.hwnd);
                             t
                         }
                         Err(_) => continue,
@@ -1079,9 +1101,24 @@ impl Switcher {
                 };
                 match area {
                     Some(a) => {
-                        let fit = match DwmQueryThumbnailSourceSize(thumb) {
-                            Ok(sz) if sz.cx > 0 && sz.cy > 0 => fit_rect(*a, sz.cx as f32 / sz.cy as f32),
-                            _ => *a,
+                        // Mid-animation the source size can't meaningfully change, so
+                        // reuse it; settled frames ask DWM again (windows can resize).
+                        let src = match self.thumb_src.get(&w.hwnd) {
+                            Some(&sz) if animating => Some(sz),
+                            _ => match DwmQueryThumbnailSourceSize(thumb) {
+                                Ok(sz) if sz.cx > 0 && sz.cy > 0 => {
+                                    self.thumb_src.insert(w.hwnd, (sz.cx, sz.cy));
+                                    Some((sz.cx, sz.cy))
+                                }
+                                _ => {
+                                    self.thumb_src.remove(&w.hwnd);
+                                    None
+                                }
+                            },
+                        };
+                        let fit = match src {
+                            Some((cx, cy)) => fit_rect(*a, cx as f32 / cy as f32),
+                            None => *a,
                         };
                         let fit = self.zoom_rect(fit);
                         props.fVisible = true.into();
@@ -1094,13 +1131,24 @@ impl Switcher {
                     }
                     None => props.fVisible = false.into(),
                 }
-                let _ = DwmUpdateThumbnailProperties(thumb, &props);
+                let d = props.rcDestination;
+                let sent = (props.fVisible.as_bool(), [d.left, d.top, d.right, d.bottom], opacity);
+                if self.thumb_sent.get(&w.hwnd) == Some(&sent) {
+                    continue;
+                }
+                if DwmUpdateThumbnailProperties(thumb, &props).is_ok() {
+                    self.thumb_sent.insert(w.hwnd, sent);
+                } else {
+                    self.thumb_sent.remove(&w.hwnd);
+                }
             }
         }
     }
 
     fn drop_window(&mut self, h: isize) {
         self.marks.retain(|m| *m != h);
+        self.thumb_src.remove(&h);
+        self.thumb_sent.remove(&h);
         if let Some(t) = self.thumbs.remove(&h) {
             unsafe {
                 let _ = DwmUnregisterThumbnail(t);
@@ -2220,6 +2268,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             TIMER_TRIM => {
                 let _ = KillTimer(h, TIMER_TRIM);
                 if !s.session {
+                    gfx::clear_text_cache();
                     // Give idle memory back to Windows; it pages back in on demand.
                     let _ = K32EmptyWorkingSet(GetCurrentProcess());
                 }

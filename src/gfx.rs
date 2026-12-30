@@ -359,6 +359,95 @@ pub fn palette(c: &Config) -> Palette {
     }
 }
 
+// ---- Text layout cache --------------------------------------------------------
+//
+// `DrawText` builds (and shapes) a fresh text layout on every call. The
+// switcher redraws the same labels every animation frame, so the layouts are
+// kept and reused: the output is identical, only the repeated shaping work
+// goes away. Entries hold their format and effect alive, so a key can never
+// match a different, newer object at a reused address.
+
+struct LayoutEntry {
+    text: String,
+    fmt: IDWriteTextFormat,
+    w: u32,
+    h: u32,
+    ranges: Vec<(u32, u32)>,
+    effect: Option<windows::core::IUnknown>,
+    layout: IDWriteTextLayout,
+}
+
+thread_local! {
+    static LAYOUTS: std::cell::RefCell<std::collections::HashMap<u64, LayoutEntry>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+const LAYOUT_CACHE_MAX: usize = 512;
+
+fn cached_layout(
+    s: &str,
+    fmt: &IDWriteTextFormat,
+    r: R,
+    ranges: &[(u32, u32)],
+    effect: Option<&windows::core::IUnknown>,
+) -> Option<IDWriteTextLayout> {
+    use std::hash::{Hash, Hasher};
+    let (w, h) = (r.w.to_bits(), r.h.to_bits());
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut hs);
+    (fmt.as_raw() as usize).hash(&mut hs);
+    w.hash(&mut hs);
+    h.hash(&mut hs);
+    ranges.hash(&mut hs);
+    effect.map(|e| e.as_raw() as usize).hash(&mut hs);
+    let key = hs.finish();
+    LAYOUTS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(e) = cache.get(&key) {
+            if e.text == s
+                && e.fmt.as_raw() == fmt.as_raw()
+                && e.w == w
+                && e.h == h
+                && e.ranges == ranges
+                && e.effect.as_ref().map(|x| x.as_raw()) == effect.map(|x| x.as_raw())
+            {
+                return Some(e.layout.clone());
+            }
+        }
+        let layout = unsafe { gfx().dw.CreateTextLayout(&utf16(s), fmt, r.w, r.h).ok()? };
+        if let Some(effect) = effect {
+            for &(start, len) in ranges {
+                let range = DWRITE_TEXT_RANGE { startPosition: start, length: len };
+                unsafe {
+                    let _ = layout.SetDrawingEffect(effect, range);
+                    let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+                }
+            }
+        }
+        if cache.len() >= LAYOUT_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(
+            key,
+            LayoutEntry {
+                text: s.to_string(),
+                fmt: fmt.clone(),
+                w,
+                h,
+                ranges: ranges.to_vec(),
+                effect: effect.cloned(),
+                layout: layout.clone(),
+            },
+        );
+        Some(layout)
+    })
+}
+
+/// Drop every cached text layout (when the switcher closes, so idle memory stays low).
+pub fn clear_text_cache() {
+    LAYOUTS.with(|c| *c.borrow_mut() = std::collections::HashMap::new());
+}
+
 // ---- Painter ----------------------------------------------------------------
 
 pub struct Painter<'a> {
@@ -423,16 +512,23 @@ impl<'a> Painter<'a> {
             return;
         }
         self.set(c);
-        let t = utf16(s);
         unsafe {
-            self.rt.DrawText(
-                &t,
-                fmt,
-                &r.d2d(),
-                self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            match cached_layout(s, fmt, r, &[], None) {
+                Some(layout) => self.rt.DrawTextLayout(
+                    D2D_POINT_2F { x: r.x, y: r.y },
+                    &layout,
+                    self.brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                ),
+                None => self.rt.DrawText(
+                    &utf16(s),
+                    fmt,
+                    &r.d2d(),
+                    self.brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                ),
+            }
         }
     }
     /// Text with some UTF-16 ranges drawn bold in `hl` (search matches).
@@ -443,16 +539,10 @@ impl<'a> Painter<'a> {
         if s.is_empty() || r.w <= 1.0 {
             return;
         }
-        let t = utf16(s);
         unsafe {
-            let Ok(layout) = gfx().dw.CreateTextLayout(&t, fmt, r.w, r.h) else { return };
+            let Ok(effect) = self.brush2.cast::<windows::core::IUnknown>() else { return };
+            let Some(layout) = cached_layout(s, fmt, r, ranges, Some(&effect)) else { return };
             self.brush2.SetColor(&hl.a(self.alpha).d2d());
-            let effect: windows::core::IUnknown = self.brush2.cast().unwrap();
-            for &(start, len) in ranges {
-                let range = DWRITE_TEXT_RANGE { startPosition: start, length: len };
-                let _ = layout.SetDrawingEffect(&effect, range);
-                let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
-            }
             self.set(c);
             self.rt.DrawTextLayout(
                 D2D_POINT_2F { x: r.x, y: r.y },
