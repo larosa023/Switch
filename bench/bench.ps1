@@ -61,8 +61,17 @@ for ($i = 0; $i -lt 120; $i++) { [W]::Focus($targets[$i % $targets.Count]); Star
 Start-Sleep -Milliseconds 500
 $focus_cyc = [W]::Mcycles($p.Handle) - $cyc0
 
+# Typing in another app (the desktop here, so no sample window changes):
+# every keystroke passes through Switch's keyboard hook.
+[W]::Focus([W]::FindWindow("Progman", "Program Manager"))
+Start-Sleep -Milliseconds 300
+$cyc0 = [W]::Mcycles($p.Handle)
+for ($i = 0; $i -lt 300; $i++) { [W]::Tap([uint16](0x41 + ($i % 26))); Start-Sleep -Milliseconds 5 }
+Start-Sleep -Milliseconds 300
+$typing_cyc = [W]::Mcycles($p.Handle) - $cyc0
+
 # Long idle: memory once start-up work has settled (75 s after launch).
-Start-Sleep -Seconds 24
+Start-Sleep -Seconds 20
 $p.Refresh(); $ws_idle_long = $p.WorkingSet64
 
 # ---- Open / navigate / close cycles
@@ -109,6 +118,7 @@ $res = [ordered]@{
     idle_cpu_ms_30s    = [math]::Round($idle_cpu, 1)
     idle_mcycles_30s   = [math]::Round($idle_cyc, 2)
     focus_mcycles_120  = [math]::Round($focus_cyc, 2)
+    typing_mcycles_300 = [math]::Round($typing_cyc, 2)
     ws_idle_75s_mb     = [math]::Round($ws_idle_long / 1MB, 2)
     handles_idle       = $handles_idle
     open_ms_median     = [math]::Round((Median $lat), 2)

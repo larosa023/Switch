@@ -144,6 +144,15 @@ unsafe extern "system" fn kb_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let msg = w.0 as u32;
     let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     let vk = k.vkCode;
+    // Fast path for ordinary typing: with the switcher closed, only Tab, the
+    // backtick key and the custom shortcut's key can matter, so every other
+    // keystroke goes straight on without reading any key state.
+    if !ACTIVE.load(Relaxed) {
+        let hk = HOTKEY.load(Relaxed);
+        if vk != VK_TAB.0 as u32 && k.scanCode != SC_BACKTICK && !(hk != 0 && vk == (hk & 0xFFFF)) {
+            return CallNextHookEx(HHOOK::default(), code, w, l);
+        }
+    }
     let alt = (k.flags.0 & LLKHF_ALTDOWN.0) != 0 || down(VK_MENU);
     let shift = down(VK_SHIFT);
     let ctrl = down(VK_CONTROL);

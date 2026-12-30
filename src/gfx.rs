@@ -93,9 +93,8 @@ impl Gfx {
 
     pub fn measure(&self, text: &str, fmt: &IDWriteTextFormat) -> f32 {
         unsafe {
-            let t = utf16(text);
-            match self.dw.CreateTextLayout(&t, fmt, 10_000.0, 1000.0) {
-                Ok(layout) => {
+            match cached_layout(text, fmt, R::new(0.0, 0.0, 10_000.0, 1000.0), &[], None) {
+                Some(layout) => {
                     let mut m = DWRITE_TEXT_METRICS::default();
                     if layout.GetMetrics(&mut m).is_ok() {
                         m.widthIncludingTrailingWhitespace
@@ -103,7 +102,7 @@ impl Gfx {
                         0.0
                     }
                 }
-                Err(_) => 0.0,
+                None => 0.0,
             }
         }
     }
