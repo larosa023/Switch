@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1
+
+A small efficiency release. Nothing looks or works differently.
+
+**Lighter**
+- Window titles and other labels are laid out once and reused while the switcher animates, instead of being rebuilt on every frame
+- Live previews are only updated when something about them changed, and their sizes aren't looked up again in the middle of an animation
+- Switch no longer wakes up every time you change windows while it's closed. It only watches focus changes while the switcher is open
+- Ordinary typing passes through the keyboard hook without any extra checks
+
+**Other**
+- The README has a short preview
+- A benchmark workflow (Actions → Bench) measures start-up time, memory, CPU and animation timing on Windows
+
 ## 0.5.0
 
 **New**

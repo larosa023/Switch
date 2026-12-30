@@ -4,6 +4,10 @@ A fast, lightweight, modern Alt-Tab replacement for Windows 10 and 11.
 
 ![Switch icon](assets/switch.png)
 
+![Switch in action: Alt+Tab opens a grid of live window previews, the arrow keys move the selection, and typing filters the list](assets/preview.gif)
+
+<sub>Recorded on Windows with made-up sample windows.</sub>
+
 - **Takes over Alt+Tab**: Shift+Alt+Tab goes back, Ctrl+Alt+Tab keeps it open. You can also add a custom shortcut, or make every session stay open until Enter
 - **Alt+`** cycles through the windows of the app you're in
 - **Number keys** 1–9 jump straight to a window. You can also open Switch with a **hot corner** or a **mouse side button**
@@ -97,6 +101,8 @@ src/
   config.rs       settings.json and Start with Windows (HKCU Run key)
   updater.rs      GitHub Releases check, verified download, self-replace and relaunch
   util.rs         wide strings, registry, logging
+  perf.rs         frame timing for the benchmark (only with --features perf)
+bench/            benchmark and README preview scripts (Actions → Bench)
 assets/           icon and app manifest (Per-Monitor-V2 DPI)
 .github/workflows CI build and tag-triggered releases
 ```

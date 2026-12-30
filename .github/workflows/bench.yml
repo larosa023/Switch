@@ -9,8 +9,6 @@ on:
       base:
         description: "Commit to compare against"
         required: false
-  push:
-    branches: ["claude/**"]
 
 jobs:
   bench:
