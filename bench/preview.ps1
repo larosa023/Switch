@@ -18,7 +18,7 @@ if (-not $ff) {
 
 $data = Join-Path $env:RUNNER_TEMP "switch-preview"
 New-Item -ItemType Directory -Force "$data\Switch" | Out-Null
-Set-Content "$data\Switch\settings.json" '{"auto_update": false, "notify_updates": false, "theme": "dark"}'
+Set-Content "$data\Switch\settings.json" '{"auto_update": false, "notify_updates": false, "theme": "dark", "launcher": false}'
 $env:APPDATA = $data
 & $Exe --quit; Start-Sleep 1
 # Run ffmpeg without a console window of its own (it would show up in the switcher).
@@ -28,6 +28,8 @@ $p = Start-Process $Exe -ArgumentList "--background" -PassThru
 Start-Sleep -Seconds 5
 [W]::SetCursorPos(4, 400) | Out-Null
 
+# The build machine's installed apps aren't sample data, so the preview
+# leaves launch-from-search off.
 # Open once to learn where the panel sits, then close.
 Open-Sticky
 [void](Wait-Visible)
@@ -68,7 +70,7 @@ Get-ChildItem $OutDir | Format-Table Name, Length | Out-String | Write-Host
 
 # Artifact downloads aren't always reachable from where this is reviewed, so
 # also print the media into the log as base64.
-foreach ($f in "preview.gif", "screen.png") {
+foreach ($f in "preview.mp4", "screen.png") {
     $path = Join-Path $OutDir $f
     if (-not (Test-Path $path)) { continue }
     $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
